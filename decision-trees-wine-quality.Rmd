@@ -1,0 +1,110 @@
+---
+title: "Decision Trees & CART Method"
+author: "Christoforos Evangelopoulos"
+date: "2026-05-03"
+output: html_document
+---
+
+## Introduction
+
+In this analysis we build a Decision Tree model to predict wine type (White or Red) using the "Wine Quality" dataset — the same dataset used in the Logistic Regression assignment. The goal is to apply the 4 steps of building a CART model and then compare its results with those of the Logistic Regression model.
+
+## Step 1: Data Exploration and Preparation
+
+```{r}
+library(rpart)
+library(rpart.plot)
+library(caTools)
+library(ROCR)
+library(caret)
+
+red_wine <- read.csv("winequality-red.csv", sep=";")
+white_wine <- read.csv("winequality-white.csv", sep=";")
+
+red_wine$type <- "red"
+white_wine$type <- "white"
+
+wine_data <- rbind(red_wine, white_wine)
+wine_data$type <- as.factor(wine_data$type)
+
+set.seed(3000)
+spl <- sample.split(wine_data$type, SplitRatio = 0.7)
+
+train_data <- subset(wine_data, spl == TRUE)
+test_data  <- subset(wine_data, spl == FALSE)
+```
+
+## Step 2: Building the CART Model
+
+To build the decision tree we use the `rpart` function. To avoid overfitting while also preventing an overly simple model, we apply k-fold cross-validation to find the optimal complexity parameter.
+
+```{r}
+numFolds <- trainControl(method = "cv", number = 7)
+cpGrid <- expand.grid(.cp = seq(0.01, 0.7, 0.01))
+
+set.seed(3000)
+cv_model <- train(type ~ ., data = train_data, method = "rpart", trControl = numFolds, tuneGrid = cpGrid)
+
+best_cp <- cv_model$bestTune$cp
+cat("Optimal cp selected via Cross-Validation:", best_cp, "\n")
+
+wine_tree <- rpart(type ~ ., data = train_data, method = "class", cp = best_cp)
+
+prp(wine_tree, type = 4, extra = 104, branch.lty = 3,
+    box.col = c("pink", "lightgrey")[wine_tree$frame$yval],
+    main = "Decision Tree for Wine Type Classification")
+```
+
+### Tree Commentary
+
+The decision tree automatically selects the most important variables for class separation. As we can observe visually, the root node typically uses `total sulfur dioxide` or `chlorides` to immediately separate red from white wines. A key advantage here is the direct interpretability of the classification rules, compared to Logistic Regression.
+
+## Step 3: Predictions and Evaluation
+
+We apply the model to the test set to evaluate its generalization ability.
+
+```{r}
+pred_class <- predict(wine_tree, newdata = test_data, type = "class")
+
+conf_matrix <- table(test_data$type, pred_class)
+print(conf_matrix)
+
+accuracy    <- sum(diag(conf_matrix)) / sum(conf_matrix)
+sensitivity <- conf_matrix[2, 2] / sum(conf_matrix[2,])
+specificity <- conf_matrix[1, 1] / sum(conf_matrix[1,])
+
+cat("Accuracy:", round(accuracy * 100, 2), "%\n")
+cat("Sensitivity (White):", round(sensitivity * 100, 2), "%\n")
+cat("Specificity (Red):", round(specificity * 100, 2), "%\n")
+```
+
+## Step 4: ROC Curve and AUC
+
+The ROC curve confirms the overall ability of the tree to correctly separate the two wine categories, regardless of the decision threshold.
+
+```{r}
+pred_prob <- predict(wine_tree, newdata = test_data)
+
+pred_rocr <- prediction(pred_prob[, 2], test_data$type)
+perf <- performance(pred_rocr, "tpr", "fpr")
+
+plot(perf, colorize = TRUE, main = "ROC Curve — CART Model")
+abline(a = 0, b = 1, lty = 2, col = "gray")
+
+auc_cart <- as.numeric(performance(pred_rocr, "auc")@y.values)
+cat("Area Under the Curve (AUC):", round(auc_cart, 4), "\n")
+```
+
+## Comparison: Decision Trees vs Logistic Regression
+
+### Interpretability
+
+The most significant difference between the two models is interpretability. In the Logistic Regression assignment, the model produced coefficients indicating correlations. In contrast, the CART model provides clear, causal decision rules that a business stakeholder can understand directly.
+
+### Accuracy
+
+The Logistic Regression model achieved exceptionally high accuracy on this dataset (approximately 99.52%), with correspondingly high sensitivity and specificity. The CART model provides similar or slightly lower accuracy, as shown by the confusion matrix and AUC above.
+
+### Conclusion
+
+The choice of method depends on the objective. For maximum predictive accuracy, Logistic Regression is preferred. For presenting classification rules to a board of directors in a fully understandable way, the CART method would be the better choice.
